@@ -1,0 +1,8 @@
+bin/
+obj/
+out/
+.check/
+TestRuns/
+*.user
+*.zip
+*.exe

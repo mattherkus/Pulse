@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>Pulse</AssemblyName>
+    <ApplicationIcon>Pulse.ico</ApplicationIcon>
+    <Product>Пульс</Product>
+    <Description>Папки, резервные копии и игровые настройки</Description>
+    <Version>1.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup><InternalsVisibleTo Include="Pulse.Tests"/></ItemGroup>
+</Project>
