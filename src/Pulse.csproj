@@ -10,7 +10,8 @@
     <ApplicationIcon>Pulse.ico</ApplicationIcon>
     <Product>Пульс</Product>
     <Description>Папки, резервные копии и игровые настройки</Description>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
   </PropertyGroup>
   <ItemGroup><InternalsVisibleTo Include="Pulse.Tests"/></ItemGroup>
+  <ItemGroup><PackageReference Include="System.Management" Version="10.0.0" /></ItemGroup>
 </Project>

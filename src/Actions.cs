@@ -50,13 +50,22 @@ internal sealed partial class Shell
     }
     void Copies()
     {
-        Heading("Резервные копии","Папки и настройки Fortnite. Автоматического удаления нет.");
+        Heading("Резервные копии","Настройки и папки сохраняются локально. Автоматического удаления нет.");
+        var history=tuner.List(out int damaged);
+        if(damaged>0) Add(T($"Недоступные копии автонастройки — {damaged}",14,Gold));
+        foreach(var entry in history) {
+            Add(Box(GridOf("* Auto",Gap(Stack(T(entry.title,15,Ink,true,5),T($"{entry.time.ToLocalTime():dd.MM.yyyy HH:mm}    ·    Автонастройка",13,Dim)),right:12),
+                Btn("Откатить",()=>{
+                    if(!Ask("Откатить изменения?",entry.title+"\n\nВернуть предыдущие значения? При конфликте Пульс остановит откат."))return;
+                    _=Work("Откат настроек",(_,_)=>tuner.Undo(entry.id),()=>{Go(1);RefreshDiagnosis();},false);
+                },true))));
+        }
         Add(Box(GridOf("* Auto",Gap(Stack(T("Локальное хранилище",16,Ink,true,5),T(vault.Store,13,Dim)),right:14),
             Btn("Открыть",()=>{Disk.CreateSafe(vault.Store);Open(vault.Store);},false,"\uE8B7"))));
         Add(Note("Карантин и ZIP занимают место. Чтобы освободить диск, отправьте оригинал из карантина в корзину и проверьте её в Windows. ZIP останется. Для защиты от поломки диска скопируйте архив на другой носитель."));
         var list=vault.List(out int broken);
         if(broken>0) Add(T($"Не удалось прочитать записей — {broken}. Проверьте файлы в хранилище.",14,Red));
-        if(list.Count==0) Add(Box(Stack(T("Здесь пока нет копий",18,Ink,true,7),T("После переноса папки или применения настроек Fortnite здесь появятся действия для проверки и отката.",14,Dim))));
+        if(list.Count==0 && history.Count==0) Add(Box(Stack(T("Здесь пока нет копий",18,Ink,true,7),T("После переноса папки или настройки игры здесь появятся действия для проверки и отката.",14,Dim))));
         foreach(var r in list) {
             bool folder=r.Kind=="folder";
             bool held=folder && Directory.Exists(r.Held);
@@ -137,6 +146,8 @@ internal sealed partial class Shell
             int idx=i;tabs.Children.Add(Choice(names[i],game==i,()=>{game=idx;Go(2);}));
         }
         Add(GridOf("* Auto",tabs,Btn("Сохранить профили",SaveProfiles,false,"\uE74E")));
+        if(diagnosis!=null) Add(Box(GridOf("* Auto",Gap(Stack(T("Текущие настройки",13,Dim,false,4),T(diagnosis.Summary(game),14,Mint,true)),right:10),
+            Btn("Автонастройка",()=>{filter=game;Go(5);})),15));
         bool fort=game==1;
         string[] desc=["Сравните DirectX 11 и Vulkan. В первом матче после смены API возможны подёргивания из-за подготовки шейдеров. Прогрейте один и тот же повтор перед замером.",
             "Для слабой видеокарты попробуйте режим «Производительность» в настройках видео и перезапустите игру. В параметрах установки Epic можно убрать текстуры высокого разрешения.",
@@ -207,6 +218,7 @@ internal sealed partial class Shell
         if(original.SequenceEqual(next)){MessageBox.Show(this,"Выбранные параметры уже установлены.\n"+diff,"Пульс");return;}
         if(!Ask("Применить изменения Fortnite?",Games.Fort+"\n\n"+diff+"\n\nЗакройте игру. Пульс сохранит копию всего INI, включая личные настройки, на этом ПК. Аргументы Epic применяются отдельно вручную.")) return;
         vault.ApplyIni(original,next,fps[1],extra[1]);
+        RefreshDiagnosis();
         Go(1);
     }
     readonly Sample?[] samples=new Sample?[2];
@@ -222,7 +234,7 @@ internal sealed partial class Shell
                 if(file.ShowDialog(this)!=true)return;
                 string path=file.FileName;
                 Sample? result=null;
-                _=Work("Анализ кадров",(_,_)=>result=Sample.Parse(path),()=>{samples[index]=result;Go(3);},false);
+                _=Work("Анализ кадров",(_,_)=>result=Sample.Parse(path),()=>{samples[index]=result;choices.Clear();Go(3);},false);
             })));
             if(sample==null) content.Children.Add(Gap(T("Нет записи",14,Dim),top:18));
             else {
@@ -236,6 +248,13 @@ internal sealed partial class Shell
             return Box(content);
         }
         Add(GridOf("* *",Gap(Capture(0),right:7),Gap(Capture(1),7)));
+        if((samples[1]??samples[0]) is Sample last) {
+            var clear=Btn("Очистить замеры",()=>{Array.Clear(samples);choices.Clear();Go(3);});
+            int id=Diagnosis.SampleGame(last);
+            if(id>=0 && last.Count>=1000 && last.Low>=60)
+                Add(Row(Gap(Btn("Подобрать лимит по 1% low",()=>{filter=id;goal=0;Go(5);},true),right:10),clear));
+            else Add(clear);
+        }
         if(samples[0] is Sample a && samples[1] is Sample b)
             Add(!Disk.CI.Equals(a.App,b.App)?Note("Выбраны разные приложения. Сравнение недоступно."):
                 Box(T($"Средний FPS    {b.Average/a.Average-1:+0.0%;-0.0%;0%}           1% low    {b.Low/a.Low-1:+0.0%;-0.0%;0%}           P99    {b.P99-a.P99:+0.00;-0.00;0} мс",17,Mint,true)));
@@ -243,17 +262,9 @@ internal sealed partial class Shell
     }
     void SystemPage()
     {
-        Heading("Система","Проверьте параметры, которые могут ограничивать плавность игр.");
-        var d=Games.Display();
-        Add(Stats(Stat("Основной экран",d.width>0?$"{d.width}×{d.height}":"—","\uE7F4",Ink),
-            Stat("Частота",d.hz>1?$"{d.hz} Гц":"—","\uE9D9",Mint),
-            Stat("Доступно до",d.max>1?$"{d.max} Гц":"—","\uE916",Blue)));
-        Add(T(Games.Cpu()+"\n"+gpu,14,Dim));
-        void Setting(string title,string description,string uri) => Add(Box(GridOf("* Auto",Gap(Stack(T(title,16,Ink,true,5),T(description,14,Dim)),right:16),Btn("Открыть",()=>Open("ms-settings:"+uri),false,"\uE8A7")),17),12);
-        Setting("Частота обновления",d.hz<d.max?$"Сейчас {d.hz} Гц. Для этого разрешения драйвер предлагает до {d.max} Гц. Проверьте частоту и качество цвета.":"Проверьте выбранный монитор и частоту в дополнительных параметрах дисплея.","display-advanced");
-        Setting("Графика и выбор видеокарты","При наличии двух GPU проверьте выбор производительной видеокарты для игры. В Windows 11 для оконных игр DirectX 10/11 можно включить оптимизацию оконного режима.","display-advancedgraphics");
-        Setting("Запись в фоне","Если не используете запись последних моментов, отключите её и сравните время кадра в игре.","gaming-gamedvr");
-        Setting("Автозагрузка","Проверьте ненужные фоновые приложения. Оставьте драйверы, защиту и программы, назначение которых неизвестно.","startupapps");
-        Add(Row(Gap(Btn("Обновить данные",()=>Go(4)),right:10),Btn("Игровой режим",()=>Open("ms-settings:gaming-gamemode")),Gap(Btn("Питание",()=>Open("ms-settings:powersleep")),10)));
+        if(diagnosis!=null) {HardwarePage(diagnosis);return;}
+        Heading("Компьютер","Проверяем оборудование и игровые настройки…");
+        if(problem!="") Add(Note(problem));
+        if(!collecting) Add(Btn("Повторить диагностику",RefreshDiagnosis));
     }
 }

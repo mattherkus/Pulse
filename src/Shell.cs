@@ -105,7 +105,7 @@ internal sealed partial class Shell : Window
         var top=Gap(Row(logo,Gap(T("Пульс",25,Ink,true),12)),6,0,0,42);
         DockPanel.SetDock(top,Dock.Top); side.Children.Add(top);
         var bottom=Stack(Gap(Row(Icon("\uE72E",Mint,16),Gap(T("Локальный режим",13,Mint,true),8)),6,0,0,8),
-            Gap(T("Данные остаются на ПК\nВерсия 1.1",12,Dim),6));
+            Gap(T("Данные остаются на ПК\nВерсия 1.2",12,Dim),6));
         DockPanel.SetDock(bottom,Dock.Bottom); side.Children.Add(bottom);
         side.Children.Add(nav);
         var rail=Box(side,0,"#141D2D",0,Edge);
@@ -116,18 +116,22 @@ internal sealed partial class Shell : Window
         shell.Background=Background;
         Grid.SetColumnSpan(overlay,2); shell.Children.Add(overlay);
         Content=shell;
-        Closing+=(_,e)=>{if(busy) {e.Cancel=true; Warn("Дождитесь завершения операции или отмените сканирование.");}};
-        Go(0);
+        Closing+=(_,e)=>{
+            if(busy) {e.Cancel=true; Warn("Дождитесь завершения операции или отмените сканирование.");}
+            else if(oldScreen!=null) Guard(RestoreScreen);
+        };
+        Loaded+=(_,_)=>RefreshDiagnosis();
+        Go(5);
     }
     internal void Go(int index,bool reset=true)
     {
         if(busy) return;
         page=index;
         nav.Children.Clear();
-        var labels=new[]{"Анализ папок","Копии","Профили игр","Замеры FPS","Система"};
-        var icons=new[]{"\uE8B7","\uE81C","\uE7FC","\uE9D9","\uE770"};
-        for(int i=0;i<labels.Length;i++) {
-            if(i is 0 or 2) nav.Children.Add(Gap(T(i==0?"ХРАНИЛИЩЕ":"ПРОИЗВОДИТЕЛЬНОСТЬ",11,"#8496B1",true),12,i==0?0:26,0,10));
+        var labels=new[]{"Анализ папок","Копии","Профили игр","Замеры FPS","Компьютер","Автонастройка"};
+        var icons=new[]{"\uE8B7","\uE81C","\uE7FC","\uE9D9","\uE770","\uE9D5"};
+        foreach(int i in new[]{5,4,2,3,0,1}) {
+            if(i is 0 or 5) nav.Children.Add(Gap(T(i==0?"ХРАНИЛИЩЕ":"ПРОИЗВОДИТЕЛЬНОСТЬ",11,"#8496B1",true),12,i==5?0:26,0,10));
             int k=i; bool on=i==page;
             var b=Btn(labels[i],()=>Go(k));
             b.HorizontalContentAlignment=HorizontalAlignment.Left; b.MinHeight=47;
@@ -143,6 +147,7 @@ internal sealed partial class Shell : Window
             case 2: Profiles(); break;
             case 3: Measurements(); break;
             case 4: SystemPage(); break;
+            case 5: AutoPage();break;
         }
     }
     void Add(FrameworkElement e,int bottom=16) => body.Children.Add(Gap(e,bottom:bottom));

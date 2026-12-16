@@ -113,6 +113,19 @@ internal static class Games
     }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     static extern bool EnumDisplaySettings(string? device,int mode,[In,Out] byte[] dm);
+    [DllImport("user32.dll",EntryPoint="ChangeDisplaySettingsW")]
+    static extern int ChangeDisplaySettings(byte[] dm,uint flags);
+    internal static void TestRefresh((int width,int height,int hz,int max) expected,int newHz) {
+        var current=Display();
+        if(current.width!=expected.width || current.height!=expected.height || current.hz!=expected.hz ||
+           newHz<24 || newHz>current.max) throw new IOException("Режим экрана изменился. Обновите диагностику.");
+        var dm=new byte[220];dm[68]=220;
+        if(!EnumDisplaySettings(null,-1,dm)) throw new IOException("Экран недоступен.");
+        BitConverter.GetBytes(0x00400000).CopyTo(dm,72); // DM_DISPLAYFREQUENCY
+        BitConverter.GetBytes(newHz).CopyTo(dm,184);
+        if(ChangeDisplaySettings(dm,2)!=0 || ChangeDisplaySettings(dm,0)!=0)
+            throw new IOException("Драйвер отклонил временную смену частоты.");
+    }
     internal static (int width,int height,int hz,int max) Display(HashSet<(int w,int h)>? sizes=null)
     {
         var dm=new byte[220];

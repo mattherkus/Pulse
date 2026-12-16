@@ -34,6 +34,7 @@ class Program
         Directory.CreateDirectory(testRoot);
         Console.WriteLine(testRoot);
         if(args.Contains("render")) {Render(testRoot);return;}
+        if(args.Contains("tuning")) {Tuning(testRoot);return;}
         if(args.Contains("drive")) {
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
             var report=new Scanner().ScanDrive(Path.GetPathRoot(Environment.SystemDirectory)!,90,new(Disk.CI),timeout.Token);
@@ -182,7 +183,63 @@ class Program
         Check(result.P99==10 && result.Low==20 && result.Slow==1 && Math.Abs(result.Average-1000/10.4)<.001,"frame statistics");
         File.AppendAllText(csv,"y,16");
         Block(()=>Sample.Parse(csv),"mixed applications");
+        Tuning(testRoot);
         Console.WriteLine("Passed "+checks);
+    }
+    static void Tuning(string testRoot) {
+        string folder=Path.Combine(testRoot,"settings");Directory.CreateDirectory(folder);
+        string Locate(Source s)=>Path.Combine(folder,s+".txt");
+        void Write(Source s,string data)=>File.WriteAllBytes(Locate(s),Encoding.UTF8.GetBytes(data));
+        const string fort="\uFEFF[/Script/FortniteGame.FortGameUserSettings]\r\nbMotionBlur=True\r\nFrameRateLimit=60.000000\r\nbUseDynamicResolution=True\r\nbShowFPS=False\r\nbUseVSync=False\r\nbUseNanite=True\r\n[D3DRHIPreference]\r\nPreferredFeatureLevel=sm6\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=3\r\nsg.ResolutionQuality=85.000000\r\n[Else]\r\nbMotionBlur=True\r\n";
+        const string dota="\"video.cfg\"\n{\n\t\"setting.r_depth_of_field\"  \"1\"\n\t\"setting.mat_viewportscale\" \"0.444444\"\n\t\"setting.defaultres\" \"2880\"\n\t\"setting.defaultresheight\" \"1800\"\n}\n";
+        Write(Source.Dota,dota);Write(Source.Fortnite,fort);
+        Write(Source.Cs,"\"setting.msaa_samples\" \"8\"\n\"setting.mat_vsync\" \"0\"");
+        Write(Source.DotaFps,"\"fps_max\" \"120\"\n\"ui_fps_max\" \"240\"");
+        Write(Source.CsFps,"\"fps_max\" \"0\"");
+        var pc=new Hardware{Gpu="AMD Radeon 780M Graphics",Gpus=1,Hz=120,Width=2880,Height=1800,Plugged=true,Ram=24L<<30,Free=10L<<30};
+        Diagnosis Data()=>new(pc,GameSettings.Videos.Concat([Source.CsFps,Source.DotaFps]).ToDictionary(s=>s,s=>GameSettings.Read(s,Locate)!),DateTime.Now);
+        var diag=Data();var fast=diag.Plan(1);var balanced=diag.Plan(0);
+        Check(pc.Integrated && diag.Summary(0).Contains("2880×1800"),"hardware and source video settings");
+        Check(diag.Summary(1).Contains("60 FPS") && diag.Summary(1).Contains("Динамическое"),"Fortnite profile read");
+        Check(!fast.Any(a=>a.Source==Source.DotaFps && a.Changes.Any(x=>x.Key=="fps_max")),"matching cap skipped");
+        Check(!fast.Any(a=>a.Changes.Any(c=>c.Key.Contains("viewportscale")||c.Key.Contains("ResolutionQuality"))),"resolution preserved");
+        Check(fast.Any(a=>a.Changes.Any(x=>x.After=="es31")),"performance option");
+        Check(fast.Any(a=>a.Source==Source.Cs && a.Changes.Any(x=>x.After=="2")),"CS2 AA");
+        Check(balanced.Any(a=>a.Source==Source.Fortnite && a.Changes.Any(x=>x.After=="90.000000")),"integrated budget");
+        var sample=new Sample("test","FortniteClient-Win64-Shipping.exe",8000,101,82,12,1);
+        Check(diag.Plan(0,sample).Any(a=>a.Source==Source.Fortnite && a.Changes.Any(x=>x.After=="75.000000")),"measured frame budget");
+        Check(!diag.Plan(0,sample).Any(a=>a.Source==Source.DotaFps && a.Changes.Any(x=>x.After=="75")),"independent game results");
+        Block(()=>Games.TestRefresh(default,0),"invalid refresh rate blocked before display change");
+        pc.Plugged=false;
+        Check(!Data().Plan(0).Any(a=>a.Source==Source.Fortnite && a.Changes.Any(x=>x.Key=="FrameRateLimit")),"battery preserves 60");
+        pc.Plugged=true;pc.GameMode=false;pc.Recording=true;pc.SchemeId=Hardware.Economy;
+        Check(Data().Plan(1).Count(a=>GameSettings.Game(a.Source)<0)==3,"explicit Windows state");
+        pc.GameMode=null;pc.Recording=null;pc.SchemeId=null;
+        Check(Data().Plan(1).All(a=>GameSettings.Game(a.Source)>=0),"unknown state never assumed");
+        var tuner=new Tuner(Path.Combine(folder,"backups"),Locate,_=>false);
+        var changes=fast.Where(a=>a.Source==Source.Fortnite).ToArray();
+        Block(()=>new Tuner(folder,Locate,_=>true).Apply(diag,changes),"running game blocked");
+        var copy=tuner.Apply(diag,changes);
+        Check(File.ReadAllText(Locate(Source.Fortnite)).EndsWith("[Else]\r\nbMotionBlur=True\r\n"),"INI section safety");
+        Check(Data().Files[Source.Fortnite].Num("FrameRateLimit")==120 && Data().Files[Source.Fortnite].Get("PreferredFeatureLevel")=="es31","applied FPS and performance");
+        Check(tuner.List(out int broken).Count==1 && broken==0,"protected tuning backup");
+        tuner.Undo(copy.Id);
+        Check(File.ReadAllBytes(Locate(Source.Fortnite)).SequenceEqual(Encoding.UTF8.GetBytes(fort)),"exact auto rollback");
+        var dc=tuner.Apply(diag,fast.Where(a=>a.Source==Source.Dota).ToArray());
+        File.AppendAllText(Locate(Source.Dota),"\n// changed");
+        tuner.Undo(dc.Id);
+        Check(File.ReadAllText(Locate(Source.Dota))==dota+"\n// changed","Dota preserves unrelated changes");
+        var cs=tuner.Apply(diag,fast.Where(a=>a.Source==Source.Cs).ToArray());
+        Write(Source.Cs,"\"setting.msaa_samples\" \"4\"");
+        Block(()=>tuner.Undo(cs.Id),"changed value rollback conflict");
+        Block(()=>tuner.Apply(diag,fast.Where(a=>a.Source==Source.Cs).ToArray()),"stale proposal conflict");
+        Write(Source.Fortnite,fort+fort);
+        Block(()=>tuner.Apply(diag,changes),"duplicate setting protected");
+        File.WriteAllBytes(Path.Combine(folder,"backups",cs.Id+".tune"),[0,1,2]);
+        tuner.List(out broken);Check(broken==1,"corrupt tuning archive ignored");
+        var net=PingSeries.Analyze([12,10,null,13,120]);
+        Check(net is {Sent:5,Received:4,Median:12.5,Max:120,Unstable:true},"loss and spike statistics");
+        Check(PingSeries.Analyze([null,null]).Summary.Contains("ICMP"),"absent ICMP is not diagnosed as packet loss");
     }
     static void Render(string path)
     {
@@ -201,11 +258,23 @@ class Program
             using var png=new MemoryStream();encoder.Save(png);
             icon.Write((int)png.Length);icon.Write(22);icon.Write(png.ToArray());
         }
-        var shell=new Shell();
+        var diagnosis=Diagnosis.Collect();
+        Console.WriteLine($"RAM {diagnosis.Pc.Installed>>30} GB, integrated={diagnosis.Pc.Integrated}, cores={diagnosis.Pc.Cores}, drivers={diagnosis.Pc.Gpus}, unavailable={string.Join(",",diagnosis.Pc.Missing)}");
+        foreach(var i in new[]{0,1,2}) Console.WriteLine(GameSettings.Names[i]+" "+diagnosis.Summary(i));
+        foreach(var s in diagnosis.Files.Values) {
+            var edits=diagnosis.Plan(1).Where(x=>x.Source==s.Source).SelectMany(x=>x.Changes).ToArray();
+            if(edits.Length==0) continue;
+            var data=GameSettings.ReadFile(s.Path);
+            var patched=GameSettings.Parse(s.Source,data,edits,out _);
+            var reverted=GameSettings.Parse(s.Source,patched,edits.Select(x=>new Change(x.Key,x.After,x.Before)).ToArray(),out _);
+            Check(data.SequenceEqual(reverted),"in-memory preview and rollback "+s.Source);
+        }
+        var shell=new Shell{diagnosis=diagnosis};
         var content=(FrameworkElement)shell.Content;
-        foreach(int i in new[]{0,1,2,3,4,5,6}) {
-            if(i>=5)shell.game=i-4;
-            shell.Go(i>=5?2:i);
+        foreach(int i in new[]{0,1,2,3,4,5,6,7,8}) {
+            if(i is 5 or 6)shell.game=i-4;
+            if(i==8) shell.filter=1;
+            shell.Go(i>=7?5:i>=5?2:i);
             var size=new Size(1000,720);
             content.Measure(size);content.Arrange(new Rect(size));content.UpdateLayout();
             var img=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
